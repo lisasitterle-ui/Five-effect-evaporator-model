@@ -1,0 +1,418 @@
+clear; clc; close all;
+
+%% ===================== DATI NOTI =====================
+F      = 78.7276;          % kg/s
+xF     = 0.12248;          % zucchero nel feed
+xSol   = 0.02197;          % solidi solubili
+xIns   = 0.001537;         % insolubili
+TF     = 100;              % °C
+TS     = 130;              % °C steam vivo
+
+Tb5    = 59;               % °C boiling temperature ultimo effetto
+Bx5    = 0.65;             % Brix finale (frazione)
+
+V1sp   = 13.18743108;      % kg/s
+V2sp   = 9.264762796;      % kg/s
+
+Tref   = 0;                % °C
+
+% Brix definito su zucchero + solidi solubili
+xP5_known = (xF/(xF + xSol)) * Bx5;
+
+fprintf('xP5 noto = %.6f\n', xP5_known);
+
+%% ===================== INCOGNITE =====================
+% x = [V1 V2 V3 V4 V5 ...
+%      P1 P2 P3 P4 P5 ...
+%      xP1 xP2 xP3 xP4 xP5 ...
+%      S ...
+%      Tb1 Tb2 Tb3 Tb4 ...
+%      A1 A2 A3 A4 A5]
+%
+% Totale = 25 incognite
+
+P5_guess = F*(xF + xSol)/Bx5;
+dT_guess = (TS - Tb5)/5;
+
+x0 = [ ...
+    24.0  14.0   8.0   7.0   6.0, ...
+    54.0  40.0  32.0  25.0  P5_guess, ...
+    0.18  0.24  0.31  0.40  xP5_known, ...
+    28.0, ...
+    TS-dT_guess, TS-2*dT_guess, TS-3*dT_guess, TS-4*dT_guess, ...
+    1500 900 500 600 800 ];
+
+opts = optimoptions('fsolve', ...
+    'Display','iter', ...
+    'FunctionTolerance',1e-10, ...
+    'StepTolerance',1e-10, ...
+    'OptimalityTolerance',1e-10, ...
+    'MaxIterations',2e4, ...
+    'MaxFunctionEvaluations',3e5);
+
+fun = @(x) residuals_evap_varA_bpe(x,F,xF,xSol,xIns,TF,TS,Tb5,Bx5,V1sp,V2sp,Tref);
+
+[xsol, fval, exitflag, output] = fsolve(fun, x0, opts);
+
+%% ===================== POST-PROCESS =====================
+[R, out] = residuals_evap_varA_bpe(xsol,F,xF,xSol,xIns,TF,TS,Tb5,Bx5,V1sp,V2sp,Tref);
+
+Atot = sum(out.A);
+
+water_in  = F * (1 - xF - xSol - xIns);
+water_out = out.P(5) * out.xwater_out(5);
+water_ev  = water_in - water_out;
+water_ev_pct = 100 * water_ev / water_in;
+
+fprintf('\n==================== RISULTATI ====================\n');
+fprintf('Exitflag = %d\n', exitflag);
+disp(output)
+
+fprintf('\n---- Portate di vapore generate ----\n');
+fprintf('V1 = %.6f kg/s\n', out.V(1));
+fprintf('V2 = %.6f kg/s\n', out.V(2));
+fprintf('V3 = %.6f kg/s\n', out.V(3));
+fprintf('V4 = %.6f kg/s\n', out.V(4));
+fprintf('V5 = %.6f kg/s\n', out.V(5));
+
+fprintf('\n---- Vapore disponibile per riscaldamento ----\n');
+fprintf('Al 2° effetto: V1 - V1sp = %.6f kg/s\n', out.V(1)-V1sp);
+fprintf('Al 3° effetto: V2 - V2sp = %.6f kg/s\n', out.V(2)-V2sp);
+fprintf('Al 4° effetto: V3        = %.6f kg/s\n', out.V(3));
+fprintf('Al 5° effetto: V4        = %.6f kg/s\n', out.V(4));
+
+fprintf('\n---- Portate liquide ----\n');
+fprintf('P1 = %.6f kg/s\n', out.P(1));
+fprintf('P2 = %.6f kg/s\n', out.P(2));
+fprintf('P3 = %.6f kg/s\n', out.P(3));
+fprintf('P4 = %.6f kg/s\n', out.P(4));
+fprintf('P5 = %.6f kg/s\n', out.P(5));
+
+fprintf('\n---- Concentrazioni di zucchero ----\n');
+fprintf('xP1 = %.6f\n', out.xp(1));
+fprintf('xP2 = %.6f\n', out.xp(2));
+fprintf('xP3 = %.6f\n', out.xp(3));
+fprintf('xP4 = %.6f\n', out.xp(4));
+fprintf('xP5 = %.6f\n', out.xp(5));
+
+fprintf('\n---- Temperature di ebollizione ----\n');
+fprintf('Tb1 = %.6f °C\n', out.Tb(1));
+fprintf('Tb2 = %.6f °C\n', out.Tb(2));
+fprintf('Tb3 = %.6f °C\n', out.Tb(3));
+fprintf('Tb4 = %.6f °C\n', out.Tb(4));
+fprintf('Tb5 = %.6f °C (nota)\n', out.Tb(5));
+
+fprintf('\n---- Boiling Point Elevation ----\n');
+fprintf('BPE1 = %.6f °C\n', out.BPE(1));
+fprintf('BPE2 = %.6f °C\n', out.BPE(2));
+fprintf('BPE3 = %.6f °C\n', out.BPE(3));
+fprintf('BPE4 = %.6f °C\n', out.BPE(4));
+fprintf('BPE5 = %.6f °C\n', out.BPE(5));
+
+fprintf('\n---- Temperature di saturazione del vapore ----\n');
+fprintf('Tsat1 = %.6f °C\n', out.Tsat(1));
+fprintf('Tsat2 = %.6f °C\n', out.Tsat(2));
+fprintf('Tsat3 = %.6f °C\n', out.Tsat(3));
+fprintf('Tsat4 = %.6f °C\n', out.Tsat(4));
+fprintf('Tsat5 = %.6f °C\n', out.Tsat(5));
+
+fprintf('\n---- Steam vivo ----\n');
+fprintf('S  = %.6f kg/s\n', out.S);
+
+fprintf('\n---- Brix (frazione) ----\n');
+fprintf('bx1 = %.6f\n', out.bx(1));
+fprintf('bx2 = %.6f\n', out.bx(2));
+fprintf('bx3 = %.6f\n', out.bx(3));
+fprintf('bx4 = %.6f\n', out.bx(4));
+fprintf('bx5 = %.6f\n', out.bx(5));
+
+fprintf('\n---- U (W/m^2K) ----\n');
+for i = 1:5
+    fprintf('U%d = %.6f\n', i, out.U(i));
+end
+
+fprintf('\n---- h_v (kJ/kg) ----\n');
+for i = 1:5
+    fprintf('hv%d = %.6f\n', i, out.hv(i));
+end
+
+fprintf('\n---- Aree dei singoli effetti ----\n');
+fprintf('A1 = %.6f m^2\n', out.A(1));
+fprintf('A2 = %.6f m^2\n', out.A(2));
+fprintf('A3 = %.6f m^2\n', out.A(3));
+fprintf('A4 = %.6f m^2\n', out.A(4));
+fprintf('A5 = %.6f m^2\n', out.A(5));
+fprintf('A_tot = %.6f m^2\n', Atot);
+
+fprintf('\n---- DeltaT effettivi ----\n');
+fprintf('dT1 = %.6f °C\n', out.dT(1));
+fprintf('dT2 = %.6f °C\n', out.dT(2));
+fprintf('dT3 = %.6f °C\n', out.dT(3));
+fprintf('dT4 = %.6f °C\n', out.dT(4));
+fprintf('dT5 = %.6f °C\n', out.dT(5));
+
+fprintf('\n---- Composizioni in uscita per ogni effetto ----\n');
+for i = 1:5
+    fprintf(['Effetto %d: x_sugar = %.6f   x_sol = %.6f   ' ...
+             'x_ins = %.6f   x_water = %.6f\n'], ...
+        i, out.xp(i), out.xsol_out(i), out.xins_out(i), out.xwater_out(i));
+end
+
+fprintf('\n---- Acqua evaporata totale ----\n');
+fprintf('Acqua in ingresso   = %.6f kg/s\n', water_in);
+fprintf('Acqua nel prodotto  = %.6f kg/s\n', water_out);
+fprintf('Acqua evaporata     = %.6f kg/s\n', water_ev);
+fprintf('%% acqua evaporata   = %.6f %%\n', water_ev_pct);
+
+fprintf('\nNorma residui = %.6e\n', norm(R));
+
+%% ===================== FUNZIONI =====================
+
+function [R, out] = residuals_evap_varA_bpe(x,F,xF,xSol,xIns,TF,TS,Tb5,Bx5,V1sp,V2sp,Tref)
+
+    % x = [V1 V2 V3 V4 V5 ...
+    %      P1 P2 P3 P4 P5 ...
+    %      xP1 xP2 xP3 xP4 xP5 ...
+    %      S ...
+    %      Tb1 Tb2 Tb3 Tb4 ...
+    %      A1 A2 A3 A4 A5]
+
+    V1  = x(1);   V2  = x(2);   V3  = x(3);   V4  = x(4);   V5  = x(5);
+    P1  = x(6);   P2  = x(7);   P3  = x(8);   P4  = x(9);   P5  = x(10);
+    xP1 = x(11);  xP2 = x(12);  xP3 = x(13);  xP4 = x(14);  xP5 = x(15);
+    S   = x(16);
+    Tb1 = x(17);  Tb2 = x(18);  Tb3 = x(19);  Tb4 = x(20);
+    A1  = x(21);  A2  = x(22);  A3  = x(23);  A4  = x(24);  A5  = x(25);
+
+    V  = [V1 V2 V3 V4 V5];
+    P  = [P1 P2 P3 P4 P5];
+    xp = [xP1 xP2 xP3 xP4 xP5];
+    Tb = [Tb1 Tb2 Tb3 Tb4 Tb5];
+    A  = [A1 A2 A3 A4 A5];
+
+    if any(V <= 0) || any(P <= 0) || any(xp <= 0) || any(xp >= 1) || S <= 0 || any(A <= 0)
+        R = 1e6*ones(25,1); out = empty_out(); return
+    end
+    if ~(TS > Tb1 && Tb1 > Tb2 && Tb2 > Tb3 && Tb3 > Tb4 && Tb4 > Tb5)
+        R = 1e6*ones(25,1); out = empty_out(); return
+    end
+    if (V1 - V1sp) <= 0 || (V2 - V2sp) <= 0
+        R = 1e6*ones(25,1); out = empty_out(); return
+    end
+
+    % Composizioni specie non evaporanti
+    xSol1 = F*xSol/P1; xSol2 = F*xSol/P2; xSol3 = F*xSol/P3; xSol4 = F*xSol/P4; xSol5 = F*xSol/P5;
+    xIns1 = F*xIns/P1; xIns2 = F*xIns/P2; xIns3 = F*xIns/P3; xIns4 = F*xIns/P4; xIns5 = F*xIns/P5;
+
+    xsol_out = [xSol1 xSol2 xSol3 xSol4 xSol5];
+    xins_out = [xIns1 xIns2 xIns3 xIns4 xIns5];
+
+    xWater1 = 1 - xP1 - xSol1 - xIns1;
+    xWater2 = 1 - xP2 - xSol2 - xIns2;
+    xWater3 = 1 - xP3 - xSol3 - xIns3;
+    xWater4 = 1 - xP4 - xSol4 - xIns4;
+    xWater5 = 1 - xP5 - xSol5 - xIns5;
+    xwater_out = [xWater1 xWater2 xWater3 xWater4 xWater5];
+
+    if any(xwater_out <= 0)
+        R = 1e6*ones(25,1); out = empty_out(); return
+    end
+
+    % Brix: solo zucchero + solubili
+    bx1 = F*(xF + xSol)/P1;
+    bx2 = F*(xF + xSol)/P2;
+    bx3 = F*(xF + xSol)/P3;
+    bx4 = F*(xF + xSol)/P4;
+    bx5 = F*(xF + xSol)/P5;
+    bx = [bx1 bx2 bx3 bx4 bx5];
+
+    % U
+    U1 = U_sugar(bx1);
+    U2 = U_sugar(bx2);
+    U3 = U_sugar(bx3);
+    U4 = U_sugar(bx4);
+    U5 = U_sugar(bx5);
+    U  = [U1 U2 U3 U4 U5];
+
+    if any(U <= 0)
+        R = 1e6*ones(25,1); out = empty_out(); return
+    end
+
+    % BPE
+    BPE1 = bpe_sugar(bx1);
+    BPE2 = bpe_sugar(bx2);
+    BPE3 = bpe_sugar(bx3);
+    BPE4 = bpe_sugar(bx4);
+    BPE5 = bpe_sugar(bx5);
+    BPE  = [BPE1 BPE2 BPE3 BPE4 BPE5];
+
+    % Temperature di saturazione del vapore d'effetto
+    Tsat1 = Tb1 - BPE1;
+    Tsat2 = Tb2 - BPE2;
+    Tsat3 = Tb3 - BPE3;
+    Tsat4 = Tb4 - BPE4;
+    Tsat5 = Tb5 - BPE5;
+    Tsat  = [Tsat1 Tsat2 Tsat3 Tsat4 Tsat5];
+
+    % DeltaT corretti
+    dT1 = TS    - Tb1;
+    dT2 = Tsat1 - Tb2;
+    dT3 = Tsat2 - Tb3;
+    dT4 = Tsat3 - Tb4;
+    dT5 = Tsat4 - Tb5;
+    dT  = [dT1 dT2 dT3 dT4 dT5];
+
+    if any(dT <= 0)
+        R = 1e6*ones(25,1); out = empty_out(); return
+    end
+
+    % Lambda alla temperatura di saturazione del vapore che condensa
+    lambdaS = lambda_water(TS);
+    lambda1 = lambda_water(Tsat1);
+    lambda2 = lambda_water(Tsat2);
+    lambda3 = lambda_water(Tsat3);
+    lambda4 = lambda_water(Tsat4);
+    lambda5 = lambda_water(Tsat5);
+    lambda  = [lambda1 lambda2 lambda3 lambda4 lambda5];
+
+    % Entalpie liquide
+    xTotF = xF + xSol + xIns;
+    xTot1 = xP1 + xSol1 + xIns1;
+    xTot2 = xP2 + xSol2 + xIns2;
+    xTot3 = xP3 + xSol3 + xIns3;
+    xTot4 = xP4 + xSol4 + xIns4;
+    xTot5 = xP5 + xSol5 + xIns5;
+
+    hF  = h_liq(TF,  xTotF, Tref);
+    hP1 = h_liq(Tb1, xTot1, Tref);
+    hP2 = h_liq(Tb2, xTot2, Tref);
+    hP3 = h_liq(Tb3, xTot3, Tref);
+    hP4 = h_liq(Tb4, xTot4, Tref);
+    hP5 = h_liq(Tb5, xTot5, Tref);
+
+    % Entalpie vapore realistiche
+    hv1 = hv_water_realistic(Tsat1);
+    hv2 = hv_water_realistic(Tsat2);
+    hv3 = hv_water_realistic(Tsat3);
+    hv4 = hv_water_realistic(Tsat4);
+    hv5 = hv_water_realistic(Tsat5);
+    hv  = [hv1 hv2 hv3 hv4 hv5];
+
+    R = zeros(25,1);
+
+    scaleM = max(F,1);
+    scaleS = max(F*xF,1e-6);
+    scaleE = max(F*hv1,1);
+
+    % 1-5 massa
+    R(1) = (F  - V1 - P1)/scaleM;
+    R(2) = (P1 - V2 - P2)/scaleM;
+    R(3) = (P2 - V3 - P3)/scaleM;
+    R(4) = (P3 - V4 - P4)/scaleM;
+    R(5) = (P4 - V5 - P5)/scaleM;
+
+    % 6-10 zucchero
+    R(6)  = (F*xF   - P1*xP1)/scaleS;
+    R(7)  = (P1*xP1 - P2*xP2)/scaleS;
+    R(8)  = (P2*xP2 - P3*xP3)/scaleS;
+    R(9)  = (P3*xP3 - P4*xP4)/scaleS;
+    R(10) = (P4*xP4 - P5*xP5)/scaleS;
+
+    % 11-15 energia
+    R(11) = (F*hF + S*lambdaS            - V1*hv1 - P1*hP1)/scaleE;
+    R(12) = (P1*hP1 + (V1-V1sp)*lambda1  - V2*hv2 - P2*hP2)/scaleE;
+    R(13) = (P2*hP2 + (V2-V2sp)*lambda2  - V3*hv3 - P3*hP3)/scaleE;
+    R(14) = (P3*hP3 + V3*lambda3         - V4*hv4 - P4*hP4)/scaleE;
+    R(15) = (P4*hP4 + V4*lambda4         - V5*hv5 - P5*hP5)/scaleE;
+
+    % 16-20 scambio termico con aree diverse e BPE
+    R(16) = (S*lambdaS            - U1*A1*dT1*1e-3)/scaleE;
+    R(17) = ((V1-V1sp)*lambda1    - U2*A2*dT2*1e-3)/scaleE;
+    R(18) = ((V2-V2sp)*lambda2    - U3*A3*dT3*1e-3)/scaleE;
+    R(19) = (V3*lambda3           - U4*A4*dT4*1e-3)/scaleE;
+    R(20) = (V4*lambda4           - U5*A5*dT5*1e-3)/scaleE;
+
+    % 21 Brix finale
+    R(21) = bx5 - Bx5;
+
+    % 22-25 uguale salto termico sulle Tb
+    dTb = (TS - Tb5)/5;
+    R(22) = (TS  - Tb1) - dTb;
+    R(23) = (Tb1 - Tb2) - dTb;
+    R(24) = (Tb2 - Tb3) - dTb;
+    R(25) = (Tb3 - Tb4) - dTb;
+
+    out.V = V;
+    out.P = P;
+    out.xp = xp;
+    out.xsol_out = xsol_out;
+    out.xins_out = xins_out;
+    out.xwater_out = xwater_out;
+    out.Tb = Tb;
+    out.BPE = BPE;
+    out.Tsat = Tsat;
+    out.dT = dT;
+    out.S = S;
+    out.A = A;
+    out.bx = bx;
+    out.U = U;
+    out.lambda = lambda;
+    out.lambdaS = lambdaS;
+    out.hv = hv;
+end
+
+function out = empty_out()
+    out.V = nan(1,5);
+    out.P = nan(1,5);
+    out.xp = nan(1,5);
+    out.xsol_out = nan(1,5);
+    out.xins_out = nan(1,5);
+    out.xwater_out = nan(1,5);
+    out.Tb = nan(1,5);
+    out.BPE = nan(1,5);
+    out.Tsat = nan(1,5);
+    out.dT = nan(1,5);
+    out.S = nan;
+    out.A = nan(1,5);
+    out.bx = nan(1,5);
+    out.U = nan(1,5);
+    out.lambda = nan(1,5);
+    out.lambdaS = nan;
+    out.hv = nan(1,5);
+end
+
+function U = U_sugar(bx)
+    BRIX = 100*bx;
+    U = 1.8*(1800 - 15*BRIX);   % W/m^2K
+end
+
+function BPE = bpe_sugar(bx)
+    % Correlazione semplice, BPE in °C
+    BPE = 0.51 * bx;
+end
+
+function cp = cp_liq(x)
+    cp = 4.18*(1 - 0.66*x);   % kJ/kgK
+end
+
+function h = h_liq(T,x,Tref)
+    h = cp_liq(x) * (T - Tref);   % kJ/kg
+end
+
+function lam = lambda_water(T)
+    lam = 2500.304 ...
+        - 2.2521025*T ...
+        - 0.021465847*T^(1.5) ...
+        + 3.1750136e-4*T^(2.5) ...
+        - 2.8607959e-5*T^3;
+end
+
+function hv = hv_water_realistic(TC)
+    TK = TC + 273.15;
+    hv = exp( sqrt( ...
+          64.87678 ...
+        + 11.76476*(log(647.096/TK))^0.35 ...
+        - 11.94431*(647.096/TK)^2 ...
+        + 6.29015*(647.096/TK)^3 ...
+        - 0.99893*(647.096/TK)^4 ) );
+end
